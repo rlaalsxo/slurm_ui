@@ -34,7 +34,8 @@ def _items(host, prefix):
 
 
 def _gpu_problem(item):
-    """칸이 좁아 문제 종류만: 'x8 ✗', 'G1 ✗', '모델 ✗', '없음 ✗', 부하 검사 실패는 '검사실패 !'."""
+    """칸이 좁아 문제 종류만: 'x8 ✗', 'G1 ✗', '모델 ✗', '없음 ✗', 부하 검사 실패는 '검사실패 !',
+    끝난 Slurm job 의 컨테이너가 GPU 를 잡고 있으면 '잔여 !'."""
     mark = "✗" if item["status"] == "fail" else "!"
     kind = item["name"].rsplit(".", 1)[-1] if "." in item["name"] else "missing"
     if kind == "width":
@@ -42,7 +43,7 @@ def _gpu_problem(item):
     if kind == "gen":
         gen = next((word for word in item["detail"].split() if word.startswith("Gen")), None)
         return f"{gen.replace('Gen', 'G')} {mark}" if gen else f"검사실패 {mark}"
-    return {"model": f"모델 {mark}", "missing": f"없음 {mark}"}.get(kind, mark)
+    return {"model": f"모델 {mark}", "missing": f"없음 {mark}", "holder": f"잔여 {mark}"}.get(kind, mark)
 
 
 def gpu_cell(host, index):

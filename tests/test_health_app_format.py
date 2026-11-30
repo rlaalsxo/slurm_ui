@@ -40,6 +40,9 @@ def test_gpu_cells_show_link_or_the_problem():
     assert (gpu_cell(CONNECTS_2, 0), gpu_cell(CONNECTS_2, 1)) == ("x8 ✗", "G4 x4")
     assert (gpu_cell(CONNECTS_10, 0), gpu_cell(CONNECTS_10, 1)) == ("G? x16", "G1 ✗")
     assert gpu_cell(STORAGE, 0) == "-"
+    leftover = {"items": [{"name": "gpu1.holder", "status": "warn",
+                           "detail": "끝난 Slurm job 21895 의 컨테이너 curieus_boltz_7_21895 가 GPU 를 잡고 있음 (PID 4242)"}]}
+    assert gpu_cell(leftover, 1) == "잔여 !"
 
 
 def test_group_cells():
