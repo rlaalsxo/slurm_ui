@@ -53,6 +53,14 @@ def ncp_live_tag(state):
             "IDLE": "ncp_idle", "BOOT": "ncp_pending", "STOP": "default"}.get(normalized_state(state), "default")
 
 
+def ncp_exit_summary(job):
+    """NCP 이력 로그 창 맨 위 한 줄. 로그가 올라가기 전에 서버 쪽에서 끝난 job 은 이 이유가 유일한 단서다."""
+    code = job.get("exit_code")
+    message = safe_text(job.get("message"), "")
+    return f"[NCP] 서버 {safe_text(job.get('node_list'))} · 종료 코드 {'-' if code is None else code}" + (
+        f" · {message}" if message else "")
+
+
 def service_label(job):
     """목록 첫 열: LAIDD 잡이면 `LAIDD`, 아니면 실행 위치(SLURM/VESSL/NCP)."""
     return SERVICE_LAIDD if is_laidd_job(job) else source_label(job.get("source"))
@@ -146,6 +154,8 @@ def history_line_tag(job):
         prefix = "laidd_"
     elif safe_text(job.get("source"), "slurm").lower() == "vessl":
         prefix = "vessl_"
+    elif safe_text(job.get("source"), "slurm").lower() == "ncp":
+        prefix = "ncp_"
     else:
         prefix = ""
     suffix = {

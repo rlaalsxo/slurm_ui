@@ -27,12 +27,14 @@ from ui.job_utils import (
     history_line_tag,
     is_completed,
     is_failed,
+    is_ncp_job,
     job_elapsed_seconds,
     matches_account,
     matches_email,
     matches_node,
     matches_service,
     matches_status,
+    ncp_exit_summary,
     node_filter_values,
     normalized_state,
     safe_text,
@@ -101,6 +103,10 @@ class JobsHistoryFrame(BackgroundTaskMixin, ctk.CTkFrame):
         self.textbox.tag_config("laidd_failed", foreground="#ff8a65")
         self.textbox.tag_config("laidd_cancelled", foreground="#ffd180")
         self.textbox.tag_config("laidd_default", foreground="#80cbc4")
+        self.textbox.tag_config("ncp_completed", foreground="#ff9e40")
+        self.textbox.tag_config("ncp_failed", foreground="#ff5252")
+        self.textbox.tag_config("ncp_cancelled", foreground="#ffcc80")
+        self.textbox.tag_config("ncp_default", foreground="#ffcc80")
 
         self.textbox.bind("<Double-Button-1>", self._on_double_click)
         self.textbox.bind("<Button-3>", self._on_diagnostics_click)
@@ -235,7 +241,7 @@ class JobsHistoryFrame(BackgroundTaskMixin, ctk.CTkFrame):
         if failure_kind(state):
             self._show_cause_popup(job)
             return
-        if is_completed(state) or is_failed(state):
+        if is_completed(state) or is_failed(state) or is_ncp_job(job):  # NCP 는 도는 중·취소여도 로그 끝부분이 있다
             self._show_log_popup(job)
             return
 
@@ -310,12 +316,13 @@ class JobsHistoryFrame(BackgroundTaskMixin, ctk.CTkFrame):
         textbox = ctk.CTkTextbox(popup, font=ctk.CTkFont(family="Consolas", size=12))
         textbox.pack(fill="both", expand=True, padx=10, pady=10)
         textbox.insert("end", f"Loading log for job {job_id}...")
+        header = f"{ncp_exit_summary(job)}\n\n" if is_ncp_job(job) else ""
 
         run_detached(
             popup,
             task=lambda: get_job_log(job_id, job),
-            on_success=lambda content: self._update_log_textbox(textbox, content),
-            on_error=lambda exc: self._update_log_textbox(textbox, f"Error fetching log: {exc}"),
+            on_success=lambda content: self._update_log_textbox(textbox, header + content),
+            on_error=lambda exc: self._update_log_textbox(textbox, f"{header}Error fetching log: {exc}"),
         )
 
     def _update_log_textbox(self, textbox, content):
