@@ -157,6 +157,8 @@ def boot_lines(boots):
                       tag))
         if boot.get("before_stop"):
             lines.append((f"      └ {boot['before_stop']}", tag))
+        if boot.get("together"):   # 여러 노드가 같이 꺼짐 — 노드 하나가 아니라 공용 전원 쪽
+            lines.append((f"      └ {boot['together']}", "fail"))
     return lines
 
 

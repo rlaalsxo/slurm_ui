@@ -127,6 +127,9 @@ def test_detail_shows_boot_history_and_recent_events():
                           {"at": 1_763_854_100, "kind": "slurm", "detail": "IDLE → DOWN+DRAIN (Not responding)"}])
     assert [tag for _, tag in events[2:]] == ["warn", "default"] and "접속 끊김" in events[2][0]
     assert boot_lines([]) == [] and event_lines(None) == []
+    together = "같은 시각 접속이 끊긴 노드 3대: connects-6, connects-8, connects-10 — 공용 전원(멀티탭·차단기·UPS) 의심"
+    grouped = boot_lines([{**boots[0], "together": together}])
+    assert grouped[-1] == (f"      └ {together}", "fail")
     temps = event_lines([{"at": 1_763_854_100, "kind": "temp", "detail": "GPU0 한계 온도 도달 95°C (한계 93°C)"},
                          {"at": 1_763_854_200, "kind": "temp", "detail": "GPU0 온도 주의: 10분 연속 89°C 이상 (주의 88 · 한계 93°C)"},
                          {"at": 1_763_854_800, "kind": "temp", "detail": "GPU0 온도 정상으로 내려옴 (지금 80°C)"}])

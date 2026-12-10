@@ -39,11 +39,22 @@ def cell(value, width, default="-"):
 
 
 def source_label(source):
-    return "VESSL" if safe_text(source, "slurm").lower() == "vessl" else "SLURM"
+    return {"vessl": "VESSL", "ncp": "NCP"}.get(safe_text(source, "slurm").lower(), "SLURM")
+
+
+def is_ncp_job(job):
+    """NCP L4 서버에서 도는 job(서버 줄 `cur-ncp-…` 은 아니다). 실행 중 로그를 컨트롤러에서 바로 볼 수 있다."""
+    return safe_text(job.get("source"), "").lower() == "ncp" and safe_text(job.get("job_id"), "").startswith("ncp-")
+
+
+def ncp_live_tag(state):
+    """NCP 줄 색: job 실행·대기, job 없는 서버(IDLE 쉬는 중, BOOT 부팅 중, STOP 반납 중)."""
+    return {"R": "ncp_running", "RUNNING": "ncp_running", "PD": "ncp_pending", "PENDING": "ncp_pending",
+            "IDLE": "ncp_idle", "BOOT": "ncp_pending", "STOP": "default"}.get(normalized_state(state), "default")
 
 
 def service_label(job):
-    """목록 첫 열: LAIDD 잡이면 `LAIDD`, 아니면 기존대로 실행 위치(SLURM/VESSL)."""
+    """목록 첫 열: LAIDD 잡이면 `LAIDD`, 아니면 실행 위치(SLURM/VESSL/NCP)."""
     return SERVICE_LAIDD if is_laidd_job(job) else source_label(job.get("source"))
 
 

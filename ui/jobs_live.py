@@ -1,7 +1,7 @@
 import customtkinter as ctk
 
-from services.api_client import get_queue
-from ui.background import BackgroundTaskMixin
+from services.api_client import get_job_log, get_queue
+from ui.background import BackgroundTaskMixin, run_detached
 from services.laidd import is_laidd_job
 from ui.job_utils import (
     ACCOUNT_COLUMN_WIDTH,
@@ -9,6 +9,8 @@ from ui.job_utils import (
     account_email,
     account_id,
     cell,
+    is_ncp_job,
+    ncp_live_tag,
     normalized_state,
     safe_text,
     service_label,
@@ -56,6 +58,9 @@ class JobsLiveFrame(BackgroundTaskMixin, ctk.CTkFrame):
         self.textbox.tag_config("laidd_running", foreground="#4dd0e1")
         self.textbox.tag_config("laidd_pending", foreground="#80cbc4")
         self.textbox.tag_config("laidd_default", foreground="#80cbc4")
+        self.textbox.tag_config("ncp_running", foreground="#ff9e40")
+        self.textbox.tag_config("ncp_pending", foreground="#ffcc80")
+        self.textbox.tag_config("ncp_idle", foreground="#8d6e63")
 
         self.fetch_and_render()
         self.start_auto_refresh()
@@ -96,6 +101,7 @@ class JobsLiveFrame(BackgroundTaskMixin, ctk.CTkFrame):
         jobs = sorted(jobs, key=self._state_priority)
         self._diagnostic_jobs = {}
         self.textbox.bind("<Button-3>", self._show_diagnostics)
+        self.textbox.bind("<Double-Button-1>", self._show_ncp_log)
 
         self.textbox.delete("1.0", "end")
         header = (
@@ -117,8 +123,36 @@ class JobsLiveFrame(BackgroundTaskMixin, ctk.CTkFrame):
             from ui.diagnostics import show_job_diagnostics
             show_job_diagnostics(self, job)
 
+    def _show_ncp_log(self, event):
+        """NCP job 을 더블클릭하면 VM 이 보내 온 실행 중 로그(끝나면 업로드된 로그)를 띄운다."""
+        line = int(self.textbox.index(f"@{event.x},{event.y}").split(".")[0])
+        job = self._diagnostic_jobs.get(line)
+        if not job or not is_ncp_job(job):
+            return
+        job_id = safe_text(job.get("job_id"), "")
+        popup = ctk.CTkToplevel(self)
+        popup.title(f"NCP Job Log: {job_id}")
+        popup.geometry("900x600")
+        textbox = ctk.CTkTextbox(popup, font=ctk.CTkFont(family="Consolas", size=12))
+
+        def load():
+            textbox.delete("1.0", "end")
+            textbox.insert("end", f"Loading log for job {job_id}...")
+            run_detached(popup, task=lambda: get_job_log(job_id, job),
+                         on_success=lambda content: self._replace_text(textbox, content),
+                         on_error=lambda exc: self._replace_text(textbox, f"Error fetching log: {exc}"))
+        ctk.CTkButton(popup, text="Refresh", width=120, command=load).pack(padx=10, pady=5)
+        textbox.pack(fill="both", expand=True, padx=10, pady=10)
+        load()
+
+    @staticmethod
+    def _replace_text(textbox, content):
+        textbox.delete("1.0", "end")
+        textbox.insert("end", content)
+        textbox.see("end")
+
     def _state_priority(self, job):
-        priorities = {"R": 1, "RUNNING": 1, "PD": 2, "PENDING": 2}
+        priorities = {"R": 1, "RUNNING": 1, "PD": 2, "PENDING": 2, "BOOT": 3, "IDLE": 3, "STOP": 3}
         return priorities.get(normalized_state(job.get("state")), 99)
 
     def _format_job_line(self, job):
@@ -146,6 +180,8 @@ class JobsLiveFrame(BackgroundTaskMixin, ctk.CTkFrame):
             if state in ("PD", "PENDING"):
                 return "laidd_pending"
             return "laidd_default"
+        if source == "ncp":
+            return ncp_live_tag(state)
         if source == "vessl":
             if state in ("R", "RUNNING"):
                 return "vessl_running"
