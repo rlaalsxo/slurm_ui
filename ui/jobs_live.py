@@ -9,11 +9,12 @@ from ui.job_utils import (
     account_email,
     account_id,
     cell,
-    is_ncp_job,
-    ncp_live_tag,
+    borrowed_live_tag,
+    is_borrowed_gpu_job,
     normalized_state,
     safe_text,
     service_label,
+    source_label,
 )
 
 
@@ -61,6 +62,8 @@ class JobsLiveFrame(BackgroundTaskMixin, ctk.CTkFrame):
         self.textbox.tag_config("ncp_running", foreground="#ff9e40")
         self.textbox.tag_config("ncp_pending", foreground="#ffcc80")
         self.textbox.tag_config("ncp_idle", foreground="#8d6e63")
+        self.textbox.tag_config("aws_running", foreground="#f06292")
+        self.textbox.tag_config("aws_pending", foreground="#f8bbd0")
 
         self.fetch_and_render()
         self.start_auto_refresh()
@@ -101,7 +104,7 @@ class JobsLiveFrame(BackgroundTaskMixin, ctk.CTkFrame):
         jobs = sorted(jobs, key=self._state_priority)
         self._diagnostic_jobs = {}
         self.textbox.bind("<Button-3>", self._show_diagnostics)
-        self.textbox.bind("<Double-Button-1>", self._show_ncp_log)
+        self.textbox.bind("<Double-Button-1>", self._show_borrowed_gpu_log)
 
         self.textbox.delete("1.0", "end")
         header = (
@@ -123,15 +126,15 @@ class JobsLiveFrame(BackgroundTaskMixin, ctk.CTkFrame):
             from ui.diagnostics import show_job_diagnostics
             show_job_diagnostics(self, job)
 
-    def _show_ncp_log(self, event):
-        """NCP job 을 더블클릭하면 VM 이 보내 온 실행 중 로그(끝나면 업로드된 로그)를 띄운다."""
+    def _show_borrowed_gpu_log(self, event):
+        """NCP·AWS job 을 더블클릭하면 실행 중 로그(끝나면 업로드된 로그)를 띄운다."""
         line = int(self.textbox.index(f"@{event.x},{event.y}").split(".")[0])
         job = self._diagnostic_jobs.get(line)
-        if not job or not is_ncp_job(job):
+        if not job or not is_borrowed_gpu_job(job):
             return
         job_id = safe_text(job.get("job_id"), "")
         popup = ctk.CTkToplevel(self)
-        popup.title(f"NCP Job Log: {job_id}")
+        popup.title(f"{source_label(job.get('source'))} Job Log: {job_id}")
         popup.geometry("900x600")
         textbox = ctk.CTkTextbox(popup, font=ctk.CTkFont(family="Consolas", size=12))
 
@@ -180,8 +183,8 @@ class JobsLiveFrame(BackgroundTaskMixin, ctk.CTkFrame):
             if state in ("PD", "PENDING"):
                 return "laidd_pending"
             return "laidd_default"
-        if source == "ncp":
-            return ncp_live_tag(state)
+        if source in ("ncp", "aws"):
+            return borrowed_live_tag(source, state)
         if source == "vessl":
             if state in ("R", "RUNNING"):
                 return "vessl_running"

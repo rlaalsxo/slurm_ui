@@ -38,31 +38,44 @@ def cell(value, width, default="-"):
     return f"{safe_text(value, default)[:width]:{width}}"
 
 
+# 빌린 L4(NCP·AWS). 출처 이름이 곧 job id 접두사(`ncp-`·`aws-`)이고 색 태그 접두사다.
+BORROWED_GPU_SOURCES = ("ncp", "aws")
+
+
 def source_label(source):
-    return {"vessl": "VESSL", "ncp": "NCP"}.get(safe_text(source, "slurm").lower(), "SLURM")
+    return {"vessl": "VESSL", "ncp": "NCP", "aws": "AWS"}.get(safe_text(source, "slurm").lower(), "SLURM")
 
 
-def is_ncp_job(job):
-    """NCP L4 서버에서 도는 job(서버 줄 `cur-ncp-…` 은 아니다). 실행 중 로그를 컨트롤러에서 바로 볼 수 있다."""
-    return safe_text(job.get("source"), "").lower() == "ncp" and safe_text(job.get("job_id"), "").startswith("ncp-")
+def borrowed_gpu_source(job):
+    """빌린 L4 에서 도는 job 이면 그 출처(ncp·aws), 아니면 None. NCP 의 job 없는 서버 줄(`cur-ncp-…`)은 None."""
+    source = safe_text(job.get("source"), "").lower()
+    if source in BORROWED_GPU_SOURCES and safe_text(job.get("job_id"), "").startswith(f"{source}-"):
+        return source
+    return None
 
 
-def ncp_live_tag(state):
-    """NCP 줄 색: job 실행·대기, job 없는 서버(IDLE 쉬는 중, BOOT 부팅 중, STOP 반납 중)."""
-    return {"R": "ncp_running", "RUNNING": "ncp_running", "PD": "ncp_pending", "PENDING": "ncp_pending",
-            "IDLE": "ncp_idle", "BOOT": "ncp_pending", "STOP": "default"}.get(normalized_state(state), "default")
+def is_borrowed_gpu_job(job):
+    """실행 중 로그를 컨트롤러에서 바로 볼 수 있는 job(NCP·AWS)."""
+    return borrowed_gpu_source(job) is not None
 
 
-def ncp_exit_summary(job):
-    """NCP 이력 로그 창 맨 위 한 줄. 로그가 올라가기 전에 서버 쪽에서 끝난 job 은 이 이유가 유일한 단서다."""
+def borrowed_live_tag(source, state):
+    """NCP·AWS 줄 색: job 실행·대기, NCP 의 job 없는 서버(IDLE 쉬는 중, BOOT 부팅 중, STOP 반납 중)."""
+    return {"R": f"{source}_running", "RUNNING": f"{source}_running", "PD": f"{source}_pending",
+            "PENDING": f"{source}_pending", "IDLE": f"{source}_idle", "BOOT": f"{source}_pending",
+            "STOP": "default"}.get(normalized_state(state), "default")
+
+
+def borrowed_exit_summary(job):
+    """NCP·AWS 이력 로그 창 맨 위 한 줄. 로그가 올라가기 전에 서버 쪽에서 끝난 job 은 이 이유가 유일한 단서다."""
     code = job.get("exit_code")
     message = safe_text(job.get("message"), "")
-    return f"[NCP] 서버 {safe_text(job.get('node_list'))} · 종료 코드 {'-' if code is None else code}" + (
-        f" · {message}" if message else "")
+    return (f"[{source_label(job.get('source'))}] 서버 {safe_text(job.get('node_list'))} · "
+            f"종료 코드 {'-' if code is None else code}") + (f" · {message}" if message else "")
 
 
 def service_label(job):
-    """목록 첫 열: LAIDD 잡이면 `LAIDD`, 아니면 실행 위치(SLURM/VESSL/NCP)."""
+    """목록 첫 열: LAIDD 잡이면 `LAIDD`, 아니면 실행 위치(SLURM/VESSL/NCP/AWS)."""
     return SERVICE_LAIDD if is_laidd_job(job) else source_label(job.get("source"))
 
 
@@ -154,8 +167,8 @@ def history_line_tag(job):
         prefix = "laidd_"
     elif safe_text(job.get("source"), "slurm").lower() == "vessl":
         prefix = "vessl_"
-    elif safe_text(job.get("source"), "slurm").lower() == "ncp":
-        prefix = "ncp_"
+    elif safe_text(job.get("source"), "slurm").lower() in BORROWED_GPU_SOURCES:
+        prefix = f"{safe_text(job.get('source')).lower()}_"
     else:
         prefix = ""
     suffix = {
