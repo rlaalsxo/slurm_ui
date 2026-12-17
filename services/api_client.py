@@ -2,6 +2,7 @@ import requests
 import datetime
 import os
 import sys
+from typing import NamedTuple, Optional
 from dotenv import load_dotenv
 
 from services.laidd import is_laidd_job
@@ -160,6 +161,44 @@ def get_job_diagnostics(job):
 
 def get_queue():
     return _slurm_request("GET", "/slurm/queue", timeout=5)
+
+
+# 컨트롤러가 백엔드에 한 번 더 묻고(5초) 이메일도 붙여(5초) 주므로 /slurm/queue 보다 길게 기다린다.
+SERVER_QUEUE_TIMEOUT_SECONDS = 15
+
+
+def get_server_queue():
+    """Curieus 서버가 동시 실행 한도 때문에 아직 컨트롤러에 넘기지 않은 잡: `{"total": 전체 건수, "jobs": [줄]}`."""
+    body = _slurm_request("GET", "/slurm/server-queue", timeout=SERVER_QUEUE_TIMEOUT_SECONDS)
+    if not isinstance(body, dict) or not isinstance(body.get("total"), int) or not isinstance(body.get("jobs"), list):
+        raise ValueError("unexpected /slurm/server-queue response")
+    return body
+
+
+class LiveQueue(NamedTuple):
+    jobs: list
+    server_queue: Optional[dict]  # None 이면 서버 대기를 못 읽었다(이유는 server_error)
+    server_error: Optional[str]
+
+
+def _failure_reason(exc):
+    """컨트롤러가 준 이유(`message`, 예: 백엔드 연결 실패)가 있으면 그것을, 없으면 예외 문구를."""
+    response = getattr(exc, "response", None)
+    try:
+        body = response.json() if response is not None else None
+    except ValueError:
+        body = None
+    message = body.get("message") if isinstance(body, dict) else None
+    return str(message) if message else str(exc)
+
+
+def get_live_queue():
+    """Live 탭 데이터. 컨트롤러 대기열을 못 받으면 예외, 서버 대기는 덤이라 못 받아도 대기열은 그대로 돌려준다."""
+    jobs = get_queue()
+    try:
+        return LiveQueue(jobs, get_server_queue(), None)
+    except (requests.RequestException, ValueError) as exc:
+        return LiveQueue(jobs, None, _failure_reason(exc))
 
 
 def get_jobs(start=None, end=None):

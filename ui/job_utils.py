@@ -40,10 +40,16 @@ def cell(value, width, default="-"):
 
 # 빌린 L4(NCP·AWS). 출처 이름이 곧 job id 접두사(`ncp-`·`aws-`)이고 색 태그 접두사다.
 BORROWED_GPU_SOURCES = ("ncp", "aws")
+CLOUD_SOURCES = ("vessl",) + BORROWED_GPU_SOURCES
+# Curieus 서버가 동시 실행 한도 때문에 아직 컨트롤러에 넘기지 않은 잡(컨트롤러 /slurm/server-queue, ST 칸 QD).
+SERVER_QUEUE_SOURCE = "server"
+RUNNING_STATES = ("R", "RUNNING")
+WAITING_STATES = ("PD", "PENDING")
 
 
 def source_label(source):
-    return {"vessl": "VESSL", "ncp": "NCP", "aws": "AWS"}.get(safe_text(source, "slurm").lower(), "SLURM")
+    return {"vessl": "VESSL", "ncp": "NCP", "aws": "AWS", SERVER_QUEUE_SOURCE: "SERVER"}.get(
+        safe_text(source, "slurm").lower(), "SLURM")
 
 
 def borrowed_gpu_source(job):
@@ -57,6 +63,29 @@ def borrowed_gpu_source(job):
 def is_borrowed_gpu_job(job):
     """실행 중 로그를 컨트롤러에서 바로 볼 수 있는 job(NCP·AWS)."""
     return borrowed_gpu_source(job) is not None
+
+
+def is_server_queued(job):
+    return safe_text(job.get("source"), "").lower() == SERVER_QUEUE_SOURCE
+
+
+def live_queue_summary(jobs, server_queue):
+    """Live 탭 맨 위 한 줄: 남은 잡 = 실행 + Slurm 대기 + 클라우드 대기 + 서버 대기. server_queue 가 None 이면 못 읽은 것.
+
+    NCP 의 job 없는 서버 줄은 상태가 IDLE·BOOT·STOP 이라 어느 쪽에도 세지 않는다.
+    """
+    states = [(safe_text(job.get("source"), "slurm").lower(), normalized_state(job.get("state"))) for job in jobs]
+    running = sum(state in RUNNING_STATES for _, state in states)
+    cloud_waiting = sum(source in CLOUD_SOURCES and state in WAITING_STATES for source, state in states)
+    slurm_waiting = sum(source not in CLOUD_SOURCES and state in WAITING_STATES for source, state in states)
+    known = running + slurm_waiting + cloud_waiting
+    parts = f"실행 {running} + Slurm 대기 {slurm_waiting} + 클라우드 대기 {cloud_waiting}"
+    if server_queue is None:
+        return f"남은 잡 {known} 이상 = {parts} + 서버 대기 ? (조회 실패)"
+    total = server_queue["total"]
+    waits = [row["wait_seconds"] for row in server_queue["jobs"] if isinstance(row.get("wait_seconds"), int)]
+    oldest = f" (가장 오래 기다린 것 {format_seconds(max(waits))})" if waits else ""
+    return f"남은 잡 {known + total} = {parts} + 서버 대기 {total}{oldest}"
 
 
 def borrowed_live_tag(source, state):
