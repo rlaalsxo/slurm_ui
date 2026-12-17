@@ -6,6 +6,7 @@ from services.laidd import is_laidd_job
 from ui.job_utils import (
     ACCOUNT_COLUMN_WIDTH,
     ACCOUNT_ID_COLUMN_WIDTH,
+    SERVICE_COLUMN_WIDTH,
     account_email,
     account_id,
     cell,
@@ -117,11 +118,13 @@ class JobsLiveFrame(BackgroundTaskMixin, ctk.CTkFrame):
         if live.server_error:
             self.textbox.insert("end", f"서버 대기열 조회 실패: {live.server_error}\n", "error")
         header = (
-            f"{'SOURCE':8} {'JOBID':8} {'PARTITION':14} {'NAME':20} {'USER':12} {'ACCOUNT':{ACCOUNT_ID_COLUMN_WIDTH}} "
-            f"{'EMAIL':{ACCOUNT_COLUMN_WIDTH}} {'ST':4} {'TIME':8} {'NODES':6} NODELIST(REASON)\n"
+            f"{'SOURCE':8} {'SERVICE':{SERVICE_COLUMN_WIDTH}} {'JOBID':8} {'PARTITION':14} {'NAME':20} {'USER':12} "
+            f"{'ACCOUNT':{ACCOUNT_ID_COLUMN_WIDTH}} {'EMAIL':{ACCOUNT_COLUMN_WIDTH}} {'ST':4} {'TIME':8} {'NODES':6} "
+            "NODELIST(REASON)\n"
         )
         self.textbox.insert("end", header, "default")
-        self.textbox.insert("end", "-" * (131 + ACCOUNT_ID_COLUMN_WIDTH + ACCOUNT_COLUMN_WIDTH - 12) + "\n", "default")
+        separator_width = 131 + SERVICE_COLUMN_WIDTH + 1 + ACCOUNT_ID_COLUMN_WIDTH + ACCOUNT_COLUMN_WIDTH - 12
+        self.textbox.insert("end", "-" * separator_width + "\n", "default")
 
         for job in jobs + server_rows:
             line = int(self.textbox.index("end-1c").split(".")[0])
@@ -174,7 +177,8 @@ class JobsLiveFrame(BackgroundTaskMixin, ctk.CTkFrame):
     def _format_job_line(self, job):
         state = safe_text(job.get("state"))
         return (
-            f"{service_label(job):8} "
+            f"{source_label(job.get('source')):8} "
+            f"{service_label(job):{SERVICE_COLUMN_WIDTH}} "
             f"{cell(job.get('job_id'), 8)} "
             f"{cell(job.get('partition'), 14)} "
             f"{cell(job.get('name'), 20)} "

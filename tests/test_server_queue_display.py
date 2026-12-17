@@ -29,13 +29,13 @@ LIVE_JOBS = [
 SERVER_ROW = {
     "job_id": "q-81234", "internal_job_id": 81234, "partition": "slurm", "name": "boltz_Pub-90", "user": "481",
     "account": "481", "email": "a@x.com", "state": "QD", "time": "2:13:05", "wait_seconds": 7985, "nodes": "-",
-    "nodelist": "(동시 실행 한도 대기)", "source": "server", "model_id": "boltz",
+    "nodelist": "(동시 실행 한도 대기)", "source": "server", "model_id": "boltz", "plan": "challenge",
 }
 
 
 def test_server_rows_are_labelled_server_and_open_no_log():
     assert source_label("server") == "SERVER"
-    assert service_label(SERVER_ROW) == "SERVER"
+    assert service_label(SERVER_ROW) == "CHALLENGE"
     assert is_server_queued(SERVER_ROW) and not is_server_queued({"source": "slurm"})
     assert not is_borrowed_gpu_job(SERVER_ROW)
 
@@ -140,10 +140,12 @@ def test_live_tab_shows_summary_then_controller_jobs_then_server_waiting_jobs(li
 
     lines = _lines(live_frame)
     assert lines[0] == "남은 잡 4 = 실행 1 + Slurm 대기 0 + 클라우드 대기 0 + 서버 대기 3 (가장 오래 기다린 것 2:13:05)"
+    assert lines[1].split()[:3] == ["SOURCE", "SERVICE", "JOBID"]
     slurm_at = next(i for i, line in enumerate(lines) if "51234" in line)
     server_at = next(i for i, line in enumerate(lines) if "q-81234" in line)
     assert slurm_at < server_at
-    assert lines[server_at].startswith("SERVER") and " QD " in lines[server_at] and "a@x.com" in lines[server_at]
+    assert lines[server_at].split()[:3] == ["SERVER", "CHALLENGE", "q-81234"]
+    assert " QD " in lines[server_at] and "a@x.com" in lines[server_at]
     assert lines[-1] == "... 서버 대기 2건 더 있음 (목록은 앞 1건만)"
     server_line_index = live_frame.textbox.search("q-81234", "1.0")
     assert "server_queued" in live_frame.textbox._textbox.tag_names(server_line_index)

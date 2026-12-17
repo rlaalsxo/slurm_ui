@@ -11,7 +11,14 @@ ALL_EMAILS = "All"
 ALL_NODES = "All"
 ALL_SERVICES = "All"
 SERVICE_LAIDD = "LAIDD"
-SERVICE_CURIEUS = "Curieus"
+SERVICE_CHALLENGE = "Challenge"
+SERVICE_STUDENT = "Student"
+SERVICE_GENERAL = "General"
+SERVICE_FILTER_VALUES = [ALL_SERVICES, SERVICE_CHALLENGE, SERVICE_STUDENT, SERVICE_GENERAL, SERVICE_LAIDD]
+# 따로 보는 Curieus 플랜(공모전·실습). 그 밖의 플랜은 모두 General.
+_SERVICE_BY_PLAN = {"challenge": SERVICE_CHALLENGE, "student": SERVICE_STUDENT}
+# 목록의 SERVICE 칸 폭(가장 긴 값 CHALLENGE).
+SERVICE_COLUMN_WIDTH = 9
 
 ALL_STATUSES = "All"
 STATUS_COMPLETED = "Completed"
@@ -103,16 +110,25 @@ def borrowed_exit_summary(job):
             f"종료 코드 {'-' if code is None else code}") + (f" · {message}" if message else "")
 
 
+def job_service(job):
+    """LAIDD 잡은 LAIDD, Curieus 잡은 컨트롤러가 붙인 사용자 플랜으로 Challenge·Student·General. 플랜을 모르면 None."""
+    if is_laidd_job(job):
+        return SERVICE_LAIDD
+    plan = safe_text(job.get("plan"), "").strip().lower()
+    if not plan:
+        return None
+    return _SERVICE_BY_PLAN.get(plan, SERVICE_GENERAL)
+
+
 def service_label(job):
-    """목록 첫 열: LAIDD 잡이면 `LAIDD`, 아니면 실행 위치(SLURM/VESSL/NCP/AWS)."""
-    return SERVICE_LAIDD if is_laidd_job(job) else source_label(job.get("source"))
+    """SERVICE 칸. 플랜을 모르면(조회 실패·옛 컨트롤러·job 없는 NCP 서버 줄) `-`."""
+    service = job_service(job)
+    return service.upper() if service else "-"
 
 
 def matches_service(job, selected):
-    """서비스 필터. LAIDD 가 아닌 잡은 모두 Curieus 쪽으로 친다(컨트롤러를 두 서비스가 같이 쓴다)."""
-    if selected == ALL_SERVICES:
-        return True
-    return is_laidd_job(job) == (selected == SERVICE_LAIDD)
+    """서비스 필터. 플랜을 모르는 job 은 All 에서만 보인다."""
+    return selected == ALL_SERVICES or job_service(job) == selected
 
 
 def account_display(job):
@@ -157,14 +173,24 @@ def _natural_sort_key(text):
     return [(0, int(part), "") if part.isdigit() else (1, 0, part) for part in re.split(r"(\d+)", text)]
 
 
+def node_group(job):
+    """Node 필터·노드별 사용량의 이름. Slurm 은 노드 이름 그대로, 클라우드(VESSL·NCP·AWS)는 출처 하나로 묶는다. 노드가 없으면 ''."""
+    source = safe_text(job.get("source"), "slurm").lower()
+    if source in CLOUD_SOURCES:
+        return source_label(source)
+    return safe_text(job.get("node_list"), "")
+
+
 def node_filter_values(jobs):
-    """노드가 없는 job(대기 중 취소 등)은 노드 필터에 항목을 만들지 않는다."""
-    nodes = {job["node_list"] for job in jobs if safe_text(job.get("node_list"), "")}
-    return [ALL_NODES] + sorted(nodes, key=_natural_sort_key)
+    """Slurm 노드는 이름 순으로, 그 뒤에 있는 클라우드 묶음만 VESSL·NCP·AWS 순으로. 노드가 없는 job(대기 중 취소 등)은 항목을 만들지 않는다."""
+    groups = {node_group(job) for job in jobs} - {""}
+    clouds = [source_label(source) for source in CLOUD_SOURCES]
+    slurm_nodes = sorted(groups - set(clouds), key=_natural_sort_key)
+    return [ALL_NODES] + slurm_nodes + [cloud for cloud in clouds if cloud in groups]
 
 
 def matches_node(job, selected):
-    return selected == ALL_NODES or safe_text(job.get("node_list"), "") == selected
+    return selected == ALL_NODES or node_group(job) == selected
 
 
 def matches_account(job, selected):
@@ -342,7 +368,7 @@ def aggregate_jobs_by_account(jobs):
         data["total_seconds"] += duration
         data["models"][extract_model(job.get("job_name"))] += 1
 
-        node = safe_text(job.get("node_list"))
+        node = node_group(job) or "-"
         data["nodes"][node]["jobs"] += 1
         data["nodes"][node]["seconds"] += duration
 

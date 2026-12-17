@@ -26,17 +26,16 @@ def test_everything_else_is_not_laidd(job):
     assert not is_laidd_job(job)
 
 
-def test_first_column_names_laidd_jobs_and_keeps_the_run_location_for_the_rest():
+def test_the_service_column_names_laidd_jobs_whatever_plan_they_carry():
     assert service_label(LAIDD_JOB) == "LAIDD"
-    assert service_label(CURIEUS_JOB) == "SLURM"
-    assert service_label({"source": "vessl"}) == "VESSL"
+    assert service_label({**LAIDD_JOB, "plan": "challenge"}) == "LAIDD"
+    assert service_label(CURIEUS_JOB) == "-"   # 플랜을 모르는 Curieus 잡
 
 
-def test_service_filter_splits_the_two_services_and_all_keeps_everything():
-    jobs = [LAIDD_JOB, CURIEUS_JOB, {"source": "vessl"}]
+def test_the_laidd_filter_keeps_only_laidd_jobs_and_all_keeps_everything():
+    jobs = [LAIDD_JOB, {**CURIEUS_JOB, "plan": "free"}, {"source": "vessl", "plan": "challenge"}]
     assert [matches_service(j, "All") for j in jobs] == [True, True, True]
     assert [matches_service(j, "LAIDD") for j in jobs] == [True, False, False]
-    assert [matches_service(j, "Curieus") for j in jobs] == [False, True, True]
 
 
 # ── 로그 조회 ─────────────────────────────────────────────────

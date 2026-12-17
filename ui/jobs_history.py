@@ -14,8 +14,8 @@ from ui.job_utils import (
     ALL_NODES,
     ALL_SERVICES,
     ALL_STATUSES,
-    SERVICE_CURIEUS,
-    SERVICE_LAIDD,
+    SERVICE_COLUMN_WIDTH,
+    SERVICE_FILTER_VALUES,
     STATUS_FILTER_VALUES,
     account_email,
     account_filter_values,
@@ -39,6 +39,7 @@ from ui.job_utils import (
     normalized_state,
     safe_text,
     service_label,
+    source_label,
 )
 from ui.scroll_option_menu import ScrollableOptionMenu
 
@@ -80,9 +81,9 @@ class JobsHistoryFrame(BackgroundTaskMixin, ctk.CTkFrame):
         self.account_filter_var, self.account_filter_menu = self._add_filter(filter_frame, "Account:", [ALL_ACCOUNTS], 120)
         self.email_filter_var, self.email_filter_menu = self._add_filter(filter_frame, "Email:", [ALL_EMAILS], 240)
         self.node_filter_var, self.node_filter_menu = self._add_filter(filter_frame, "Node:", [ALL_NODES], 140)
-        # 컨트롤러를 Curieus 와 LAIDD 가 함께 쓴다. QOS 로 가른 서비스 필터(계정 필터처럼 목록이 늘지 않는 고정 값).
+        # LAIDD 는 QOS 로, Curieus 잡은 사용자 플랜(공모전·실습·그 밖)으로 가른 서비스 필터(목록이 늘지 않는 고정 값).
         self.service_filter_var, self.service_filter_menu = self._add_filter(
-            filter_frame, "Service:", [ALL_SERVICES, SERVICE_LAIDD, SERVICE_CURIEUS], 110)
+            filter_frame, "Service:", SERVICE_FILTER_VALUES, 110)
         self.status_filter_var, self.status_filter_menu = self._add_filter(filter_frame, "Status:", STATUS_FILTER_VALUES, 110)
 
         self.textbox = ctk.CTkTextbox(
@@ -183,11 +184,13 @@ class JobsHistoryFrame(BackgroundTaskMixin, ctk.CTkFrame):
         self._job_line_map = {}
 
         header = (
-            f"{'Source':8} {'JobID':10} {'Name':20} {'User':10} {'Account':{ACCOUNT_ID_COLUMN_WIDTH}} "
-            f"{'Email':{ACCOUNT_COLUMN_WIDTH}} {'State':10} {'Start':19} {'End':19} {'Elapsed':13} {'Node':12}\n"
+            f"{'Source':8} {'Service':{SERVICE_COLUMN_WIDTH}} {'JobID':10} {'Name':20} {'User':10} "
+            f"{'Account':{ACCOUNT_ID_COLUMN_WIDTH}} {'Email':{ACCOUNT_COLUMN_WIDTH}} {'State':10} {'Start':19} "
+            f"{'End':19} {'Elapsed':13} {'Node':12}\n"
         )
         self.textbox.insert("end", header, "default")
-        self.textbox.insert("end", "-" * (150 + ACCOUNT_ID_COLUMN_WIDTH + ACCOUNT_COLUMN_WIDTH - 10) + "\n", "default")
+        separator_width = 150 + SERVICE_COLUMN_WIDTH + 1 + ACCOUNT_ID_COLUMN_WIDTH + ACCOUNT_COLUMN_WIDTH - 10
+        self.textbox.insert("end", "-" * separator_width + "\n", "default")
 
         active_filters = []
         if self.model_filter_var.get() != ALL_MODELS:
@@ -220,7 +223,8 @@ class JobsHistoryFrame(BackgroundTaskMixin, ctk.CTkFrame):
 
     def _format_job_line(self, job):
         return (
-            f"{service_label(job):8} "
+            f"{source_label(job.get('source')):8} "
+            f"{service_label(job):{SERVICE_COLUMN_WIDTH}} "
             f"{cell(job.get('job_id'), 10)} "
             f"{cell(job.get('job_name'), 20)} "
             f"{cell(job.get('user'), 10)} "

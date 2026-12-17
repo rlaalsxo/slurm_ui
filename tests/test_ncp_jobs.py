@@ -14,8 +14,9 @@ from ui.job_utils import (
 def test_borrowed_rows_are_labelled_by_source():
     assert source_label("ncp") == "NCP" and source_label("aws") == "AWS"
     assert source_label("vessl") == "VESSL" and source_label(None) == "SLURM"
-    assert service_label({"source": "ncp", "job_id": "ncp-a"}) == "NCP"
-    assert service_label({"source": "aws", "job_id": "aws-a"}) == "AWS"
+    # 실행 위치는 SOURCE 칸, 누구 잡인지는 SERVICE 칸(공모전은 NCP, 실습은 AWS 로 넘친다)
+    assert service_label({"source": "ncp", "job_id": "ncp-a", "plan": "challenge"}) == "CHALLENGE"
+    assert service_label({"source": "aws", "job_id": "aws-a", "plan": "student"}) == "STUDENT"
 
 
 @pytest.mark.parametrize("source, state, tag", [
