@@ -1,9 +1,21 @@
 import customtkinter as ctk
 from tkinter import messagebox
 
-from services.api_client import drain_node, get_node_detail, get_nodes_with_telemetry, resume_node
+from services.api_client import (
+    drain_node,
+    get_node_detail,
+    get_node_gpus,
+    get_nodes_with_gpu_holds,
+    hold_gpu,
+    release_gpu,
+    resume_node,
+)
 from ui.background import BackgroundTaskMixin, run_detached
+from ui.gpu_holds import format_gpu_row, format_node_holds, gpu_choices, hold_label
 from ui.job_utils import cell, safe_text
+
+# GPU 빼기 뒤 컨트롤러 점검(10초)이 고른 번호를 잡을 때쯤 GPU 목록을 한 번 더 읽는다.
+_GPU_RELOAD_MS = 12000
 
 
 class NodesFrame(BackgroundTaskMixin, ctk.CTkFrame):
@@ -98,7 +110,7 @@ class NodesFrame(BackgroundTaskMixin, ctk.CTkFrame):
 
     def fetch_and_render(self):
         self.run_background(
-            task=get_nodes_with_telemetry,
+            task=get_nodes_with_gpu_holds,
             on_start=self._begin_refresh,
             on_success=self._set_nodes,
             on_error=lambda exc: self._show_error(f"Error fetching nodes: {exc}"),
@@ -141,8 +153,14 @@ class NodesFrame(BackgroundTaskMixin, ctk.CTkFrame):
             f"{cell(node.get('cpu', node.get('cpus')), 14)} "
             f"{cell(node.get('mem', node.get('memory')), 12)} "
             f"{cell(node.get('gpu', node.get('gpus')), 18)} "
+            f"{self._holds_cell(node)}"
             f"{safe_text(node.get('diagnostics'))} {safe_text(node.get('last_sample'), '')}\n\n"
         )
+
+    @staticmethod
+    def _holds_cell(node):
+        summary = format_node_holds(node.get("gpu_holds"))
+        return f"[{summary}] " if summary else ""
 
     def filter_by_state(self, state):
         self.current_filter = None if self.current_filter == state else state
@@ -183,7 +201,7 @@ class NodesFrame(BackgroundTaskMixin, ctk.CTkFrame):
     def open_node_detail_popup(self, node_name):
         popup = ctk.CTkToplevel(self)
         popup.title(f"Node Detail: {node_name}")
-        popup.geometry("900x700")
+        popup.geometry("900x820")
         popup.transient(self.winfo_toplevel())
         popup.attributes("-topmost", True)
         popup.after(300, lambda: popup.attributes("-topmost", False))
@@ -200,12 +218,13 @@ class NodesFrame(BackgroundTaskMixin, ctk.CTkFrame):
         textbox = ctk.CTkTextbox(
             popup,
             width=850,
-            height=520,
+            height=380,
             font=ctk.CTkFont(family="Consolas", size=13),
         )
         textbox.pack(padx=15, pady=10, fill="both", expand=True)
 
         self._configure_detail_tags(textbox)
+        self._build_gpu_section(popup, node_name)
 
         btn_frame = ctk.CTkFrame(popup)
         btn_frame.pack(pady=(0, 15))
@@ -255,6 +274,94 @@ class NodesFrame(BackgroundTaskMixin, ctk.CTkFrame):
         messagebox.showinfo("Success", f"{node_name} {past_tense}")
         self.fetch_and_render()
         popup.destroy()
+
+    # ---- GPU 한 장 빼기 ----
+    def _build_gpu_section(self, popup, node_name):
+        frame = ctk.CTkFrame(popup)
+        frame.pack(fill="x", padx=15, pady=(0, 10))
+        ctk.CTkLabel(
+            frame,
+            text="GPU 한 장 빼기 — 노드는 그대로 두고 고른 GPU 만 Slurm 배정에서 뺍니다",
+            font=ctk.CTkFont(size=13, weight="bold"),
+        ).pack(anchor="w", padx=8, pady=(6, 2))
+
+        gpu_box = ctk.CTkTextbox(frame, height=110, font=ctk.CTkFont(family="Consolas", size=13))
+        gpu_box.pack(fill="x", padx=8, pady=4)
+        gpu_box.insert("end", "GPU 목록을 읽는 중...")
+
+        controls = ctk.CTkFrame(frame, fg_color="transparent")
+        controls.pack(fill="x", padx=8, pady=(2, 8))
+        ctk.CTkLabel(controls, text="GPU 번호").pack(side="left", padx=(0, 6))
+        choice = ctk.CTkOptionMenu(controls, values=["-"], width=80)
+        choice.pack(side="left", padx=4)
+
+        def reload():
+            self._load_gpus(popup, node_name, gpu_box, choice)
+
+        ctk.CTkButton(
+            controls, text="GPU 빼기", width=110, fg_color="#cc7700", hover_color="#ff9900",
+            command=lambda: self._confirm_gpu_action(popup, node_name, choice.get(), hold=True, reload=reload),
+        ).pack(side="left", padx=4)
+        ctk.CTkButton(
+            controls, text="돌려주기", width=110, fg_color="#007744", hover_color="#00aa66",
+            command=lambda: self._confirm_gpu_action(popup, node_name, choice.get(), hold=False, reload=reload),
+        ).pack(side="left", padx=4)
+        ctk.CTkButton(controls, text="새로고침", width=90, command=reload).pack(side="left", padx=4)
+        reload()
+
+    def _load_gpus(self, popup, node_name, gpu_box, choice):
+        run_detached(
+            popup,
+            task=lambda: get_node_gpus(node_name),
+            on_success=lambda view: self._render_gpus(gpu_box, choice, view),
+            on_error=lambda exc: self._replace_text(gpu_box, f"GPU 목록을 못 읽음: {exc}"),
+        )
+
+    def _render_gpus(self, gpu_box, choice, view):
+        rows = [format_gpu_row(gpu) for gpu in view.get("gpus", [])] or ["이 노드에는 GPU 가 없습니다"]
+        self._replace_text(gpu_box, "\n".join(rows))
+        values = gpu_choices(view) or ["-"]
+        current = choice.get()
+        choice.configure(values=values)
+        choice.set(current if current in values else values[0])
+
+    @staticmethod
+    def _replace_text(textbox, text):
+        textbox.delete("1.0", "end")
+        textbox.insert("end", text)
+
+    def _confirm_gpu_action(self, popup, node_name, index, *, hold, reload):
+        if not index.isdigit():
+            return
+        if hold:
+            title, action = "GPU 빼기", hold_gpu
+            question = (f"{node_name} GPU {index} 를 Slurm 배정에서 뺄까요?\n"
+                        "돌려주기 전까지 유지됩니다. 지금 이 GPU 에서 job 이 돌고 있으면 그 job 이 끝난 뒤 잡힙니다.")
+        else:
+            title, action = "GPU 돌려주기", release_gpu
+            question = (f"{node_name} GPU {index} 를 Slurm 에 돌려줄까요?\n"
+                        "이 GPU 에서 직접 돌리는 작업은 먼저 끄세요. 돌려주면 바로 다른 job 이 들어옵니다.")
+        if not messagebox.askyesno(title, question, parent=popup):
+            return
+
+        run_detached(
+            popup,
+            task=lambda: action(node_name, int(index)),
+            on_success=lambda result: self._finish_gpu_action(popup, title, result, reload),
+            on_error=lambda exc: messagebox.showerror("Error", f"{title} 실패: {exc}", parent=popup),
+        )
+
+    def _finish_gpu_action(self, popup, title, result, reload):
+        if isinstance(result, dict) and result.get("state"):
+            message = f"{hold_label(result)} — {result.get('detail') or ''}"
+        else:
+            cancelled = ", ".join((result or {}).get("cancelled") or []) or "없음"
+            message = f"돌려줬습니다. 취소한 점유 job: {cancelled}"
+        messagebox.showinfo(title, message, parent=popup)
+        reload()
+        # 창이 먼저 닫혀도 되게 오래 사는 목록 화면에 건다.
+        self.after(_GPU_RELOAD_MS, lambda: popup.winfo_exists() and reload())
+        self.fetch_and_render()
 
     def _configure_detail_tags(self, textbox):
         textbox.tag_config("key", foreground="#00ccff")

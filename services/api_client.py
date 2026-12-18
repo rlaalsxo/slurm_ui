@@ -182,13 +182,13 @@ class LiveQueue(NamedTuple):
 
 
 def _failure_reason(exc):
-    """컨트롤러가 준 이유(`message`, 예: 백엔드 연결 실패)가 있으면 그것을, 없으면 예외 문구를."""
+    """컨트롤러가 준 이유(`message` 또는 FastAPI 의 `detail`)가 있으면 그것을, 없으면 예외 문구를."""
     response = getattr(exc, "response", None)
     try:
         body = response.json() if response is not None else None
     except ValueError:
         body = None
-    message = body.get("message") if isinstance(body, dict) else None
+    message = (body.get("message") or body.get("detail")) if isinstance(body, dict) else None
     return str(message) if message else str(exc)
 
 
@@ -308,4 +308,41 @@ def drain_node(node_name):
 
 def resume_node(node_name):
     return _slurm_request("POST", f"/slurm/node/{node_name}/resume", timeout=10)
+
+
+# ---- GPU 한 장 빼기: 노드는 그대로 두고 고른 번호의 GPU 만 Slurm 배정에서 뺀다 ----
+def get_gpu_holds():
+    return _slurm_request("GET", "/slurm/gpu-holds", timeout=10)["holds"]
+
+
+def get_nodes_with_gpu_holds():
+    """노드 목록 + 진단 + 빼 둔 GPU. 컨트롤러가 이 기능 전이거나 조회가 실패하면 빼기 칸만 비운다."""
+    nodes = get_nodes_with_telemetry()
+    try:
+        holds = get_gpu_holds()
+    except (requests.RequestException, KeyError, TypeError, ValueError):
+        holds = []
+    for node in nodes:
+        node["gpu_holds"] = [hold for hold in holds if hold.get("node") == node.get("name")]
+    return nodes
+
+
+def get_node_gpus(node_name):
+    return _slurm_request("GET", f"/slurm/node/{node_name}/gpus", timeout=15)
+
+
+def _gpu_action(node_name, index, action, timeout):
+    try:
+        return _slurm_request("POST", f"/slurm/node/{node_name}/gpu/{int(index)}/{action}", timeout=timeout)
+    except requests.HTTPError as exc:   # 컨트롤러가 준 이유(번호 없음·제출 실패)를 그대로 보여 준다
+        raise RuntimeError(_failure_reason(exc)) from exc
+
+
+def hold_gpu(node_name, index):
+    # 처음 한 번은 컨트롤러가 gpuhold 계정 등록(sacctmgr)까지 해서 오래 걸릴 수 있다.
+    return _gpu_action(node_name, index, "hold", timeout=60)
+
+
+def release_gpu(node_name, index):
+    return _gpu_action(node_name, index, "release", timeout=30)
 
