@@ -4,7 +4,7 @@ from health_app import client as node_manager
 from services.api_client import get_job_log, get_jobs
 from ui.background import BackgroundTaskMixin, run_detached
 from ui.job_failure import NODE_FAIL, TIMEOUT, end_epoch, failure_kind, node_fail_text, timeout_text
-from ui.date_utils import read_date_range, set_recent_range
+from ui.date_utils import read_date_range, set_last_hours_range, set_recent_range
 from ui.job_utils import (
     ACCOUNT_COLUMN_WIDTH,
     ACCOUNT_ID_COLUMN_WIDTH,
@@ -43,6 +43,8 @@ from ui.job_utils import (
 )
 from ui.scroll_option_menu import ScrollableOptionMenu
 
+DAILY_HOURS = 24
+
 
 class JobsHistoryFrame(BackgroundTaskMixin, ctk.CTkFrame):
     def __init__(self, master):
@@ -54,29 +56,31 @@ class JobsHistoryFrame(BackgroundTaskMixin, ctk.CTkFrame):
         control_frame = ctk.CTkFrame(self)
         control_frame.pack(fill="x", padx=10, pady=(10, 5))
 
-        self.start_label = ctk.CTkLabel(control_frame, text="Start (YYYY-MM-DD):")
+        self.start_label = ctk.CTkLabel(control_frame, text="Start (YYYY-MM-DD [HH:MM]):")
         self.start_label.grid(row=0, column=0, padx=5, pady=5)
-        self.start_entry = ctk.CTkEntry(control_frame, width=120)
+        self.start_entry = ctk.CTkEntry(control_frame, width=140)
         self.start_entry.grid(row=0, column=1, padx=5, pady=5)
 
-        self.end_label = ctk.CTkLabel(control_frame, text="End (YYYY-MM-DD):")
+        self.end_label = ctk.CTkLabel(control_frame, text="End (YYYY-MM-DD [HH:MM]):")
         self.end_label.grid(row=0, column=2, padx=5, pady=5)
-        self.end_entry = ctk.CTkEntry(control_frame, width=120)
+        self.end_entry = ctk.CTkEntry(control_frame, width=140)
         self.end_entry.grid(row=0, column=3, padx=5, pady=5)
 
+        self.daily_button = ctk.CTkButton(control_frame, text="Daily", width=80, command=self.set_daily_range)
+        self.daily_button.grid(row=0, column=4, padx=5)
         self.last7_button = ctk.CTkButton(control_frame, text="Last 7 days", width=80, command=lambda: self.set_range(7))
-        self.last7_button.grid(row=0, column=4, padx=5)
+        self.last7_button.grid(row=0, column=5, padx=5)
         self.last30_button = ctk.CTkButton(control_frame, text="Last 30 days", width=80, command=lambda: self.set_range(30))
-        self.last30_button.grid(row=0, column=5, padx=5)
+        self.last30_button.grid(row=0, column=6, padx=5)
         self.all_button = ctk.CTkButton(control_frame, text="All", width=80, command=lambda: self.set_range(365))
-        self.all_button.grid(row=0, column=6, padx=5)
+        self.all_button.grid(row=0, column=7, padx=5)
 
         self.fetch_button = ctk.CTkButton(control_frame, text="Fetch", width=100, command=self.fetch_history)
-        self.fetch_button.grid(row=0, column=7, padx=10, pady=5)
+        self.fetch_button.grid(row=0, column=8, padx=10, pady=5)
 
         # 필터는 칸 폭이 날짜 줄과 달라서 따로 프레임에 둔다(grid 열을 같이 쓰면 위 버튼 사이가 벌어진다).
         filter_frame = ctk.CTkFrame(control_frame, fg_color="transparent")
-        filter_frame.grid(row=1, column=0, columnspan=8, sticky="w")
+        filter_frame.grid(row=1, column=0, columnspan=9, sticky="w")
         self.model_filter_var, self.model_filter_menu = self._add_filter(filter_frame, "Model:", [ALL_MODELS], 180)
         self.account_filter_var, self.account_filter_menu = self._add_filter(filter_frame, "Account:", [ALL_ACCOUNTS], 120)
         self.email_filter_var, self.email_filter_menu = self._add_filter(filter_frame, "Email:", [ALL_EMAILS], 240)
@@ -118,6 +122,10 @@ class JobsHistoryFrame(BackgroundTaskMixin, ctk.CTkFrame):
 
     def set_range(self, days):
         set_recent_range(self.start_entry, self.end_entry, days)
+        self.fetch_history()
+
+    def set_daily_range(self):
+        set_last_hours_range(self.start_entry, self.end_entry, DAILY_HOURS)
         self.fetch_history()
 
     def fetch_history(self):
@@ -213,16 +221,28 @@ class JobsHistoryFrame(BackgroundTaskMixin, ctk.CTkFrame):
             )
         self.textbox.insert("end", "  (Double-click: COMPLETED/FAILED → log, NODE_FAIL/TIMEOUT → cause)\n\n", "default")
 
-        for job in sorted(jobs, key=lambda item: safe_text(item.get("start"), ""), reverse=True):
-            line_idx = int(self.textbox.index("end-1c").split(".")[0])
-            self._job_line_map[line_idx] = job
-            self.textbox.insert("end", self._format_job_line(job), history_line_tag(job))
+        sorted_jobs = sorted(jobs, key=lambda item: safe_text(item.get("start"), ""), reverse=True)
+        first_line = int(self.textbox.index("end-1c").split(".")[0])
+        self._job_line_map = {first_line + offset: job for offset, job in enumerate(sorted_jobs)}
+        self._insert_tagged_lines((self._format_job_line(job), history_line_tag(job)) for job in sorted_jobs)
 
         if not jobs:
             self.textbox.insert("end", "\nNo jobs found for the selected period and model filter.\n", "default")
 
+    def _insert_tagged_lines(self, tagged_lines):
+        """같은 색이 이어지는 줄은 한 번에 넣는다 — 수만 줄을 한 줄씩 넣으면 몇 초 걸린다."""
+        run_tag, run_lines = None, []
+        for line, tag in tagged_lines:
+            if tag != run_tag and run_lines:
+                self.textbox.insert("end", "".join(run_lines), run_tag)
+                run_lines = []
+            run_tag = tag
+            run_lines.append(line)
+        if run_lines:
+            self.textbox.insert("end", "".join(run_lines), run_tag)
+
     def _format_job_line(self, job):
-        return (
+        line = (
             f"{source_label(job.get('source')):8} "
             f"{service_label(job):{SERVICE_COLUMN_WIDTH}} "
             f"{cell(job.get('job_id'), 10)} "
@@ -234,8 +254,10 @@ class JobsHistoryFrame(BackgroundTaskMixin, ctk.CTkFrame):
             f"{cell(job.get('start'), 19)} "
             f"{cell(job.get('end'), 19)} "
             f"{cell(format_seconds(job_elapsed_seconds(job)), 13)} "
-            f"{cell(job.get('node_list'), 12)}\n"
+            f"{cell(job.get('node_list'), 12)}"
         )
+        # 줄 번호를 job 순서로 계산하므로 한 job 은 꼭 한 줄이어야 한다.
+        return line.replace("\r", " ").replace("\n", " ") + "\n"
 
     def _on_double_click(self, event):
         index = self.textbox.index(f"@{event.x},{event.y}")
